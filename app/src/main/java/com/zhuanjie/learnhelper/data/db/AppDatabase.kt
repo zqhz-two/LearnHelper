@@ -87,10 +87,10 @@ data class QuizSummaryEntity(
 
 @Dao
 interface QuestionDao {
-    @Query("SELECT * FROM questions WHERE bankId = :bankId ORDER BY COALESCE(tag, year || '年' || month || '月'), number")
+    @Query("SELECT * FROM questions WHERE bankId = :bankId ORDER BY id")
     fun getByBank(bankId: String): List<QuestionEntity>
 
-    @Query("SELECT * FROM questions ORDER BY COALESCE(tag, year || '年' || month || '月'), number")
+    @Query("SELECT * FROM questions ORDER BY id")
     fun getAll(): List<QuestionEntity>
 
     @Query("SELECT COUNT(*) FROM questions WHERE bankId = :bankId")

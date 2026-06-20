@@ -14,6 +14,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -127,6 +137,7 @@ fun QuizScreen(
         )
     }
     var showFinishDialog by remember { mutableStateOf(false) }
+    var showCatalog by remember { mutableStateOf(false) }
     // Pending mode switch: "random" or "sequential", confirmed after dialog
     var pendingSwitch by remember { mutableStateOf<String?>(null) }
 
@@ -289,6 +300,10 @@ fun QuizScreen(
                     }
                 },
                 actions = {
+                    // 目录：题目导航/跳转
+                    IconButton(onClick = { showCatalog = true }) {
+                        Icon(Icons.Default.Menu, contentDescription = "目录")
+                    }
                     if (!isReviewMode) {
                         // Order dropdown: 随机/顺序
                         var showOrderMenu by remember { mutableStateOf(false) }
@@ -577,6 +592,16 @@ fun QuizScreen(
         }
     }
 
+    if (showCatalog) {
+        QuestionCatalogDialog(
+            questions = questions,
+            order = questionOrder,
+            currentPos = safeIndex,
+            onJump = { pos -> goToQuestion(pos) },
+            onDismiss = { showCatalog = false }
+        )
+    }
+
     if (showFinishDialog) {
         val count = sessionAnswers.size
         val correct = sessionAnswers.count { (qDbId, ans) ->
@@ -660,6 +685,147 @@ fun QuizScreen(
             },
             dismissButton = {}
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuestionCatalogDialog(
+    questions: List<Question>,
+    order: List<Int>,
+    currentPos: Int,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var jumpText by remember { mutableStateOf("") }
+    val total = order.size
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentPos.coerceIn(0, maxOf(0, total - 1))
+    )
+
+    val positions = remember(query, total) {
+        val q = query.trim()
+        if (q.isBlank()) (0 until total).toList()
+        else (0 until total).filter { pos ->
+            val question = questions[order[pos]]
+            question.title.contains(q, ignoreCase = true) ||
+                question.question.contains(q, ignoreCase = true) ||
+                (pos + 1).toString() == q ||
+                question.number.toString().contains(q)
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "目录（共 $total 题）",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = jumpText,
+                        onValueChange = { input -> jumpText = input.filter { it.isDigit() } },
+                        label = { Text("输入序号 (1-$total)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        val n = jumpText.toIntOrNull()
+                        if (n != null && total > 0) {
+                            onJump((n - 1).coerceIn(0, total - 1))
+                            onDismiss()
+                        }
+                    }) { Text("跳转") }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("搜索题号或关键词") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+
+                if (positions.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("没有匹配的题目", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        items(positions) { pos ->
+                            val question = questions[order[pos]]
+                            val isCurrent = pos == currentPos
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onJump(pos); onDismiss() }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${pos + 1}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        question.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        question.question,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (question.isMultiChoice) {
+                                    Text(
+                                        "多选",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
