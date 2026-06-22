@@ -350,8 +350,15 @@ fun BankManagerScreen(
                 TextButton(onClick = {
                     bankManager.deleteBank(bank.id)
                     if (activeBankId == bank.id) {
-                        activeBankId = BankManager.BUILTIN_ID
-                        onBankChanged(BankManager.BUILTIN_ID)
+                        // 删除当前激活题库后，切换到第一个题库（如果有）
+                        val remaining = bankManager.getBanks().firstOrNull()
+                        if (remaining != null) {
+                            activeBankId = remaining.id
+                            onBankChanged(remaining.id)
+                        } else {
+                            activeBankId = ""
+                            onBankChanged("")
+                        }
                     }
                     refreshTrigger++
                     showDeleteDialog = null

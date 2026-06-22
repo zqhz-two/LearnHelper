@@ -36,25 +36,10 @@ class BankManager(private val context: Context) {
     private val prefs = context.getSharedPreferences("bank_manager", Context.MODE_PRIVATE)
 
     companion object {
-        const val BUILTIN_ID = "builtin_sysarch"
         const val MIXED_ID = "_mixed_all_"
-        private const val BUILTIN_NAME = "系统架构设计师-课后习题"
     }
 
-    init {
-        ensureBuiltinImported()
-    }
-
-    /** Import builtin bank from assets on first launch */
-    private fun ensureBuiltinImported() {
-        if (!bankDao.exists(BUILTIN_ID)) {
-            bankDao.insert(QuestionBankEntity(BUILTIN_ID, BUILTIN_NAME, isBuiltin = true))
-            val questions = QuestionLoader.loadFromAssets(context).map { q ->
-                if (q.type == null && q.answer.length > 1) q.copy(type = "multi") else q
-            }
-            questionDao.insertAll(questions.map { it.toEntity(BUILTIN_ID) })
-        }
-    }
+    // 内置题库已移除
 
     fun getBanks(): List<QuestionBank> {
         return bankDao.getAll().map { entity ->
@@ -65,7 +50,7 @@ class BankManager(private val context: Context) {
     }
 
     var activeBankId: String
-        get() = prefs.getString("active_bank_id", BUILTIN_ID) ?: BUILTIN_ID
+        get() = prefs.getString("active_bank_id", "") ?: ""
         set(value) = prefs.edit().putString("active_bank_id", value).apply()
 
     fun loadQuestions(bankId: String): List<Question> {
@@ -158,7 +143,7 @@ class BankManager(private val context: Context) {
     }
 
     fun deleteBank(bankId: String) {
-        if (bankId == BUILTIN_ID) return
+        // 内置题库已移除，可删除任意题库
         // Cascade delete all related data for all questions in this bank
         val questions = questionDao.getByBank(bankId)
         questions.forEach { q ->
@@ -169,22 +154,12 @@ class BankManager(private val context: Context) {
         questionDao.deleteAllByBank(bankId)
         bankDao.deleteById(bankId)
         if (activeBankId == bankId) {
-            activeBankId = BUILTIN_ID
+            // 删除当前激活题库后，清空激活状态（用户需重新选择）
+            activeBankId = ""
         }
     }
 
-    fun resetBuiltin() {
-        // Cascade delete related data for builtin questions
-        val questions = questionDao.getByBank(BUILTIN_ID)
-        questions.forEach { q ->
-            chatMessageDao.deleteByQuestion(q.id)
-            wrongAnswerDao.deleteByQuestionId(q.id)
-            customExplanationDao.deleteByQuestionId(q.id)
-        }
-        questionDao.deleteAllByBank(BUILTIN_ID)
-        val newQuestions = QuestionLoader.loadFromAssets(context)
-        questionDao.insertAll(newQuestions.map { it.toEntity(BUILTIN_ID) })
-    }
+    // 内置题库已移除，resetBuiltin 功能不再需要
 
     fun exportBankJson(bankId: String): String {
         val questions = loadQuestions(bankId)
