@@ -23,7 +23,7 @@ jobs:
           java-version: "17"
 
       - name: 配置 Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: 赋予 gradlew 执行权限
         run: chmod +x ./gradlew
