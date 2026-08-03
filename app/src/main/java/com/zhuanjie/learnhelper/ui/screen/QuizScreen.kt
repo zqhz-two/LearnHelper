@@ -66,11 +66,23 @@ import com.zhuanjie.learnhelper.data.BankManager
 import com.zhuanjie.learnhelper.data.PreferenceManager
 import com.zhuanjie.learnhelper.data.Question
 import com.zhuanjie.learnhelper.data.QuestionBank
+import com.zhuanjie.learnhelper.data.QuizQuestionScope
 import com.zhuanjie.learnhelper.data.QuizResult
+import com.zhuanjie.learnhelper.data.filterByQuizQuestionScope
+import com.zhuanjie.learnhelper.data.isJudgmentQuestion
+import com.zhuanjie.learnhelper.data.judgmentAnswer
+import com.zhuanjie.learnhelper.data.JudgmentAnswer
 import com.zhuanjie.learnhelper.data.db.AppDatabase
 import com.zhuanjie.learnhelper.data.SnowflakeId
 import com.zhuanjie.learnhelper.data.db.WrongAnswerEntity
 import com.zhuanjie.learnhelper.ui.theme.LearnHelperTheme
+
+private fun quizQuestionScopeLabel(scope: QuizQuestionScope): String = when (scope) {
+    QuizQuestionScope.ALL -> "全部题目"
+    QuizQuestionScope.JUDGMENT -> "全部判断题"
+    QuizQuestionScope.JUDGMENT_CORRECT -> "答案为“正确”"
+    QuizQuestionScope.JUDGMENT_WRONG -> "答案为“错误”"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,36 +133,49 @@ fun QuizScreen(
     val wrongAnswerDao = remember { db.wrongAnswerDao() }
     val customExplanationDao = remember { db.customExplanationDao() }
 
+    var questionScope by rememberSaveable(activeBankId, isReviewMode) {
+        mutableStateOf(QuizQuestionScope.ALL)
+    }
+    val requestedQuestions = remember(questions, questionScope) {
+        questions.filterByQuizQuestionScope(questionScope)
+    }
+    val effectiveQuestionScope = if (
+        questionScope != QuizQuestionScope.ALL && requestedQuestions.isEmpty()
+    ) QuizQuestionScope.ALL else questionScope
+    val activeQuestions = if (effectiveQuestionScope == questionScope) requestedQuestions else questions
+
     var isRandomMode by rememberSaveable { mutableStateOf(if (isReviewMode) false else prefManager.quizIsRandomMode) }
     var isReciteMode by rememberSaveable { mutableStateOf(if (isReviewMode) false else prefManager.quizIsReciteMode) }
     var randomSeed by rememberSaveable { mutableStateOf(prefManager.quizRandomSeed) }
-    var questionOrder by remember(randomSeed, isRandomMode, questions.size) {
+    var questionOrder by remember(randomSeed, isRandomMode, activeQuestions) {
         mutableStateOf(
-            if (isRandomMode) questions.indices.toList().shuffled(kotlin.random.Random(randomSeed))
-            else questions.indices.toList()
+            if (isRandomMode) activeQuestions.indices.toList().shuffled(kotlin.random.Random(randomSeed))
+            else activeQuestions.indices.toList()
         )
     }
-    var currentIndex by rememberSaveable {
+    var currentIndex by rememberSaveable(activeBankId, isReviewMode) {
         mutableIntStateOf(
             if (isReviewMode) 0
-            else prefManager.quizProgress.coerceIn(0, questions.size - 1)
+            else prefManager.quizProgress.coerceIn(0, activeQuestions.size - 1)
         )
     }
     var showFinishDialog by remember { mutableStateOf(false) }
     var showCatalog by remember { mutableStateOf(false) }
     // Pending mode switch: "random" or "sequential", confirmed after dialog
     var pendingSwitch by remember { mutableStateOf<String?>(null) }
+    var pendingQuestionScope by remember { mutableStateOf<QuizQuestionScope?>(null) }
+    var pendingBankId by remember { mutableStateOf<String?>(null) }
 
     // Unified answer state: supports both single and multi choice
-    var selectedOptions by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var hasSubmitted by remember { mutableStateOf(false) }
+    var selectedOptions by remember(activeBankId, isReviewMode) { mutableStateOf<Set<String>>(emptySet()) }
+    var hasSubmitted by remember(activeBankId, isReviewMode) { mutableStateOf(false) }
 
     // Session answer tracking: questionDbId -> userAnswer string
-    var sessionAnswers by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var sessionAnswers by remember(activeBankId, isReviewMode) { mutableStateOf<Map<Long, String>>(emptyMap()) }
 
-    val safeIndex = currentIndex.coerceIn(0, questions.size - 1)
-    val actualIndex = questionOrder.getOrElse(safeIndex) { 0 }.coerceIn(0, questions.size - 1)
-    val question = questions[actualIndex]
+    val safeIndex = currentIndex.coerceIn(0, activeQuestions.size - 1)
+    val actualIndex = questionOrder.getOrElse(safeIndex) { 0 }.coerceIn(0, activeQuestions.size - 1)
+    val question = activeQuestions[actualIndex]
 
     // Read from Room DB instead of SharedPreferences
     var customExplanation by remember { mutableStateOf<String?>(null) }
@@ -174,7 +199,7 @@ fun QuizScreen(
     }
 
     LaunchedEffect(safeIndex) {
-        if (!isReviewMode) {
+        if (!isReviewMode && effectiveQuestionScope == QuizQuestionScope.ALL) {
             prefManager.quizProgress = safeIndex
         }
     }
@@ -206,10 +231,24 @@ fun QuizScreen(
 
     fun buildResult(): QuizResult {
         val records = sessionAnswers.mapNotNull { (qDbId, userAnswer) ->
-            val q = questions.find { it.dbId == qDbId } ?: return@mapNotNull null
+            val q = activeQuestions.find { it.dbId == qDbId } ?: return@mapNotNull null
             AnswerRecord(q, userAnswer, userAnswer == q.correctAnswerSet.joinToString(""))
         }
         return QuizResult(records)
+    }
+
+    fun sessionCorrectCount(): Int = sessionAnswers.count { (qDbId, answer) ->
+        activeQuestions.find { it.dbId == qDbId }
+            ?.correctAnswerSet
+            ?.joinToString("") == answer
+    }
+
+    fun resetQuizSession() {
+        currentIndex = 0
+        if (!isReviewMode) prefManager.quizProgress = 0
+        sessionAnswers = emptyMap()
+        selectedOptions = emptySet()
+        hasSubmitted = false
     }
 
     fun doSwitchToRandom() {
@@ -218,17 +257,24 @@ fun QuizScreen(
         val newSeed = System.nanoTime()
         randomSeed = newSeed
         prefManager.quizRandomSeed = newSeed
-        currentIndex = 0
-        prefManager.quizProgress = 0
-        sessionAnswers = emptyMap()
+        resetQuizSession()
     }
 
     fun doSwitchToSequential() {
         isRandomMode = false
         prefManager.quizIsRandomMode = false
-        currentIndex = 0
-        prefManager.quizProgress = 0
-        sessionAnswers = emptyMap()
+        resetQuizSession()
+    }
+
+    fun doSwitchQuestionScope(scope: QuizQuestionScope) {
+        questionScope = scope
+        resetQuizSession()
+    }
+
+    fun doSwitchBank(bankId: String) {
+        questionScope = QuizQuestionScope.ALL
+        resetQuizSession()
+        onSwitchBank?.invoke(bankId)
     }
 
     fun trySwitch(target: String) {
@@ -236,6 +282,31 @@ fun QuizScreen(
             pendingSwitch = target
         } else {
             if (target == "random") doSwitchToRandom() else doSwitchToSequential()
+        }
+    }
+
+    fun trySwitchQuestionScope(scope: QuizQuestionScope) {
+        if (scope == effectiveQuestionScope) return
+        if (sessionAnswers.isNotEmpty()) {
+            pendingQuestionScope = scope
+        } else {
+            doSwitchQuestionScope(scope)
+        }
+    }
+
+    fun trySwitchBank(bankId: String) {
+        if (bankId == activeBankId) return
+        if (sessionAnswers.isNotEmpty()) {
+            pendingBankId = bankId
+        } else {
+            doSwitchBank(bankId)
+        }
+    }
+
+    LaunchedEffect(effectiveQuestionScope, questionScope) {
+        if (effectiveQuestionScope != questionScope) {
+            questionScope = effectiveQuestionScope
+            resetQuizSession()
         }
     }
 
@@ -247,6 +318,15 @@ fun QuizScreen(
         activeBankId == BankManager.MIXED_ID -> "混合模式"
         else -> banks.find { it.id == activeBankId }?.name ?: "刷题"
     }
+
+    val judgmentQuestionCount = remember(questions) { questions.count { it.isJudgmentQuestion } }
+    val correctJudgmentCount = remember(questions) {
+        questions.count { it.judgmentAnswer == JudgmentAnswer.CORRECT }
+    }
+    val wrongJudgmentCount = remember(questions) {
+        questions.count { it.judgmentAnswer == JudgmentAnswer.WRONG }
+    }
+    var showQuestionScopeMenu by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -269,7 +349,7 @@ fun QuizScreen(
                                         text = { Text(bank.name) },
                                         onClick = {
                                             showBankDropdown = false
-                                            onSwitchBank(bank.id)
+                                            trySwitchBank(bank.id)
                                         },
                                         trailingIcon = {
                                             if (bank.id == activeBankId) Text("*", fontWeight = FontWeight.Bold)
@@ -280,7 +360,7 @@ fun QuizScreen(
                                     text = { Text("混合模式") },
                                     onClick = {
                                         showBankDropdown = false
-                                        onSwitchBank(BankManager.MIXED_ID)
+                                        trySwitchBank(BankManager.MIXED_ID)
                                     },
                                     trailingIcon = {
                                         if (activeBankId == BankManager.MIXED_ID) Text("*", fontWeight = FontWeight.Bold)
@@ -366,14 +446,12 @@ fun QuizScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "第 ${safeIndex + 1} / ${questions.size} 题",
+                    "第 ${safeIndex + 1} / ${activeQuestions.size} 题",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (sessionAnswers.isNotEmpty()) {
-                    val correct = sessionAnswers.count { (qDbId, ans) ->
-                        questions.find { it.dbId == qDbId }?.correctAnswerSet?.joinToString("") == ans
-                    }
+                    val correct = sessionCorrectCount()
                     Text(
                         "已答 ${sessionAnswers.size} 对 $correct 错 ${sessionAnswers.size - correct}",
                         style = MaterialTheme.typography.bodySmall,
@@ -382,12 +460,58 @@ fun QuizScreen(
                 }
             }
 
+            if (!isReviewMode && judgmentQuestionCount > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "题目范围：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = { showQuestionScopeMenu = true }) {
+                        Text(
+                            quizQuestionScopeLabel(effectiveQuestionScope),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Icon(Icons.Default.ArrowDropDown, null, modifier = Modifier.size(18.dp))
+                        DropdownMenu(
+                            expanded = showQuestionScopeMenu,
+                            onDismissRequest = { showQuestionScopeMenu = false }
+                        ) {
+                            listOf(
+                                QuizQuestionScope.ALL to questions.size,
+                                QuizQuestionScope.JUDGMENT to judgmentQuestionCount,
+                                QuizQuestionScope.JUDGMENT_CORRECT to correctJudgmentCount,
+                                QuizQuestionScope.JUDGMENT_WRONG to wrongJudgmentCount
+                            ).forEach { (scope, count) ->
+                                DropdownMenuItem(
+                                    text = { Text("${quizQuestionScopeLabel(scope)} ($count)") },
+                                    enabled = scope == QuizQuestionScope.ALL || count > 0,
+                                    onClick = {
+                                        showQuestionScopeMenu = false
+                                        trySwitchQuestionScope(scope)
+                                    },
+                                    trailingIcon = {
+                                        if (scope == effectiveQuestionScope) {
+                                            Text("*", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (isInWrongBook) {
                 Text("已加入错题本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
 
             LinearProgressIndicator(
-                progress = { (safeIndex + 1).toFloat() / questions.size },
+                progress = { (safeIndex + 1).toFloat() / activeQuestions.size },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
             )
 
@@ -488,7 +612,7 @@ fun QuizScreen(
                 Button(onClick = { goToQuestion(safeIndex - 1) }, enabled = safeIndex > 0) {
                     Text("上一题")
                 }
-                Button(onClick = { goToQuestion(safeIndex + 1) }, enabled = safeIndex < questions.size - 1) {
+                Button(onClick = { goToQuestion(safeIndex + 1) }, enabled = safeIndex < activeQuestions.size - 1) {
                     Text("下一题")
                 }
             }
@@ -594,7 +718,7 @@ fun QuizScreen(
 
     if (showCatalog) {
         QuestionCatalogDialog(
-            questions = questions,
+            questions = activeQuestions,
             order = questionOrder,
             currentPos = safeIndex,
             onJump = { pos -> goToQuestion(pos) },
@@ -604,9 +728,7 @@ fun QuizScreen(
 
     if (showFinishDialog) {
         val count = sessionAnswers.size
-        val correct = sessionAnswers.count { (qDbId, ans) ->
-            questions.find { it.dbId == qDbId }?.correctAnswerSet?.joinToString("") == ans
-        }
+        val correct = sessionCorrectCount()
         AlertDialog(
             onDismissRequest = { showFinishDialog = false },
             title = { Text("结束刷题") },
@@ -621,71 +743,137 @@ fun QuizScreen(
     }
 
     // Switch mode confirmation when there's progress
-    if (pendingSwitch != null) {
+    pendingSwitch?.let { target ->
         val count = sessionAnswers.size
-        val correct = sessionAnswers.count { (qDbId, ans) ->
-            questions.find { it.dbId == qDbId }?.correctAnswerSet?.joinToString("") == ans
+        val correct = sessionCorrectCount()
+        val targetName = if (target == "random") "随机" else "顺序"
+        QuizSessionResetDialog(
+            title = "切换为${targetName}模式",
+            message = "切换模式将重置进度，如何处理本次刷题?",
+            count = count,
+            correct = correct,
+            onFinishAndReset = {
+                val result = buildResult()
+                pendingSwitch = null
+                onFinish?.invoke(result)
+                if (target == "random") doSwitchToRandom() else doSwitchToSequential()
+            },
+            onDiscardAndReset = {
+                pendingSwitch = null
+                if (target == "random") doSwitchToRandom() else doSwitchToSequential()
+            },
+            onCancel = { pendingSwitch = null }
+        )
+    }
+
+    pendingQuestionScope?.let { targetScope ->
+        QuizSessionResetDialog(
+            title = "切换题目范围",
+            message = "切换为“${quizQuestionScopeLabel(targetScope)}”将从第 1 题重新开始，如何处理本次刷题?",
+            count = sessionAnswers.size,
+            correct = sessionCorrectCount(),
+            onFinishAndReset = {
+                val result = buildResult()
+                pendingQuestionScope = null
+                onFinish?.invoke(result)
+                doSwitchQuestionScope(targetScope)
+            },
+            onDiscardAndReset = {
+                pendingQuestionScope = null
+                doSwitchQuestionScope(targetScope)
+            },
+            onCancel = { pendingQuestionScope = null }
+        )
+    }
+
+    pendingBankId?.let { targetBankId ->
+        val targetBankName = if (targetBankId == BankManager.MIXED_ID) {
+            "混合模式"
+        } else {
+            banks.find { it.id == targetBankId }?.name ?: "目标题库"
         }
-        val wrong = count - correct
-        val targetName = if (pendingSwitch == "random") "随机" else "顺序"
-        val accuracy = if (count > 0) "%.0f".format(correct.toFloat() / count * 100) else "0"
-        AlertDialog(
-            onDismissRequest = { pendingSwitch = null },
-            title = { Text("切换为${targetName}模式") },
-            text = {
-                Column {
-                    Text("切换模式将重置进度，如何处理本次刷题?", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(12.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth()
+        QuizSessionResetDialog(
+            title = "切换题库",
+            message = "切换到“$targetBankName”将从第 1 题重新开始，如何处理本次刷题?",
+            count = sessionAnswers.size,
+            correct = sessionCorrectCount(),
+            onFinishAndReset = {
+                val result = buildResult()
+                pendingBankId = null
+                onFinish?.invoke(result)
+                doSwitchBank(targetBankId)
+            },
+            onDiscardAndReset = {
+                pendingBankId = null
+                doSwitchBank(targetBankId)
+            },
+            onCancel = { pendingBankId = null }
+        )
+    }
+}
+
+@Composable
+private fun QuizSessionResetDialog(
+    title: String,
+    message: String,
+    count: Int,
+    correct: Int,
+    onFinishAndReset: () -> Unit,
+    onDiscardAndReset: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val wrong = count - correct
+    val accuracy = if (count > 0) "%.0f".format(correct.toFloat() / count * 100) else "0"
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(12.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$count", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("已答", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$correct", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
-                                Text("正确", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$wrong", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFFF44336))
-                                Text("错误", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$accuracy%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("正确率", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$count", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("已答", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$correct", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
+                            Text("正确", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$wrong", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFFF44336))
+                            Text("错误", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$accuracy%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("正确率", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    Button(onClick = {
-                        val result = buildResult()
-                        val switch = pendingSwitch
-                        pendingSwitch = null
-                        onFinish?.invoke(result)
-                        if (switch == "random") doSwitchToRandom() else doSwitchToSequential()
-                    }, modifier = Modifier.fillMaxWidth()) { Text("结束并生成总结") }
-                    Spacer(Modifier.height(4.dp))
-                    OutlinedButton(onClick = {
-                        val switch = pendingSwitch
-                        pendingSwitch = null
-                        if (switch == "random") doSwitchToRandom() else doSwitchToSequential()
-                    }, modifier = Modifier.fillMaxWidth()) { Text("放弃本次记录") }
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(onClick = { pendingSwitch = null }, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+            }
+        },
+        confirmButton = {
+            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                Button(onClick = onFinishAndReset, modifier = Modifier.fillMaxWidth()) {
+                    Text("结束并生成总结")
                 }
-            },
-            dismissButton = {}
-        )
-    }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(onClick = onDiscardAndReset, modifier = Modifier.fillMaxWidth()) {
+                    Text("放弃本次记录")
+                }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("取消") }
+            }
+        },
+        dismissButton = {}
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
