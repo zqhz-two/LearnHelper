@@ -142,9 +142,24 @@ class PreferenceManager(context: Context) {
         get() = prefs.getInt("quiz_progress", 0)
         set(value) = prefs.edit().putInt("quiz_progress", value).apply()
 
+    /** 当前刷到题目的 dbId，用于退出后按题目身份恢复位置 */
+    var quizCurrentQuestionId: Long
+        get() = prefs.getLong("quiz_current_question_id", 0L)
+        set(value) = prefs.edit().putLong("quiz_current_question_id", value).apply()
+
     var quizRandomSeed: Long
         get() = prefs.getLong("quiz_random_seed", System.nanoTime())
         set(value) = prefs.edit().putLong("quiz_random_seed", value).apply()
+
+    /** 确保随机种子已落盘：首次使用时生成并保存，避免每次冷启动顺序都不同 */
+    fun ensureQuizRandomSeed(): Long {
+        if (!prefs.contains("quiz_random_seed")) {
+            val seed = System.nanoTime()
+            prefs.edit().putLong("quiz_random_seed", seed).apply()
+            return seed
+        }
+        return prefs.getLong("quiz_random_seed", System.nanoTime())
+    }
 
     var quizIsRandomMode: Boolean
         get() = prefs.getBoolean("quiz_is_random", true)

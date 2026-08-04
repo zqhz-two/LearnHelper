@@ -85,8 +85,9 @@ fun LearnHelperApp() {
     // Overlay screens
     var showAiChat by rememberSaveable { mutableStateOf(false) }
     var aiChatQuestionDbId by rememberSaveable { mutableStateOf(0L) }
-    var showWrongReview by rememberSaveable { mutableStateOf(false) }
-    var wrongReviewQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
+    var showReview by rememberSaveable { mutableStateOf(false) }
+    var reviewQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
+    var reviewTitle by remember { mutableStateOf("错题复习") }
     var showQuizResult by rememberSaveable { mutableStateOf(false) }
     var quizResult by remember { mutableStateOf<QuizResult?>(null) }
     var showBankManager by rememberSaveable { mutableStateOf(false) }
@@ -185,9 +186,10 @@ fun LearnHelperApp() {
                         qwenApi = qwenApi,
                         isActive = currentTab == AppTab.SUMMARY,
                         onOpenAiChat = openAiChat,
-                        onStartReview = { wrongQuestions ->
-                            wrongReviewQuestions = wrongQuestions
-                            showWrongReview = true
+                        onStartReview = { questions, title ->
+                            reviewQuestions = questions
+                            reviewTitle = title
+                            showReview = true
                         },
                         onEditQuestion = onEditQuestion,
                         onDeleteQuestion = onDeleteQuestion
@@ -204,19 +206,20 @@ fun LearnHelperApp() {
             }
         }
 
-        // Wrong review overlay
-        if (showWrongReview) {
+        // Review overlay (wrong questions or favorites)
+        if (showReview) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 QuizScreen(
-                    questions = wrongReviewQuestions,
+                    questions = reviewQuestions,
                     prefManager = prefManager,
                     isReviewMode = true,
+                    reviewTitle = reviewTitle,
                     onOpenAiChat = openAiChat,
-                    onBack = { showWrongReview = false },
+                    onBack = { showReview = false },
                     onFinish = { result ->
                         quizResult = result
                         showQuizResult = true
-                        showWrongReview = false
+                        showReview = false
                     },
                     onEditQuestion = onEditQuestion,
                     onDeleteQuestion = onDeleteQuestion
@@ -322,6 +325,7 @@ fun LearnHelperApp() {
             val parts = mutableListOf<String>()
             if (related.chatCount > 0) parts.add("${related.chatCount} 条对话记录")
             if (related.wrongCount > 0) parts.add("错题标记")
+            if (related.favoriteCount > 0) parts.add("收藏标记")
             if (related.explanationCount > 0) parts.add("AI 解析")
             "\n\n该题目有 ${parts.joinToString("、")}，删除后将一并清除。"
         } else ""
