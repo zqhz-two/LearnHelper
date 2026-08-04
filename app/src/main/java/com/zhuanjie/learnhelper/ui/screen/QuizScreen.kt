@@ -90,6 +90,26 @@ private fun quizQuestionScopeLabel(scope: QuizQuestionScope): String = when (sco
     QuizQuestionScope.MULTI_CHOICE_PARTIAL -> "答案为“非全选”"
 }
 
+/**
+ * 按题目身份恢复刷题位置：优先定位上次题目在当前顺序中的位置，
+ * 找不到时退回保存的进度索引（兼容旧版本只保存索引的情况）。
+ */
+internal fun restoreQuizIndex(
+    questions: List<Question>,
+    order: List<Int>,
+    savedQuestionId: Long,
+    savedProgress: Int
+): Int {
+    if (savedQuestionId != 0L) {
+        val questionIndex = questions.indexOfFirst { it.dbId == savedQuestionId }
+        if (questionIndex >= 0) {
+            val displayPosition = order.indexOf(questionIndex)
+            if (displayPosition >= 0) return displayPosition
+        }
+    }
+    return savedProgress.coerceIn(0, questions.size - 1)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuizScreen(
@@ -154,7 +174,7 @@ fun QuizScreen(
 
     var isRandomMode by rememberSaveable { mutableStateOf(if (isReviewMode) false else prefManager.quizIsRandomMode) }
     var isReciteMode by rememberSaveable { mutableStateOf(if (isReviewMode) false else prefManager.quizIsReciteMode) }
-    var randomSeed by rememberSaveable { mutableStateOf(prefManager.quizRandomSeed) }
+    var randomSeed by rememberSaveable { mutableStateOf(prefManager.ensureQuizRandomSeed()) }
     var questionOrder by remember(randomSeed, isRandomMode, activeQuestions) {
         mutableStateOf(
             if (isRandomMode) activeQuestions.indices.toList().shuffled(kotlin.random.Random(randomSeed))
@@ -164,7 +184,12 @@ fun QuizScreen(
     var currentIndex by rememberSaveable(activeBankId, isReviewMode) {
         mutableIntStateOf(
             if (isReviewMode) 0
-            else prefManager.quizProgress.coerceIn(0, activeQuestions.size - 1)
+            else restoreQuizIndex(
+                questions = activeQuestions,
+                order = questionOrder,
+                savedQuestionId = prefManager.quizCurrentQuestionId,
+                savedProgress = prefManager.quizProgress
+            )
         )
     }
     var showFinishDialog by remember { mutableStateOf(false) }
@@ -209,8 +234,11 @@ fun QuizScreen(
     }
 
     LaunchedEffect(safeIndex) {
-        if (!isReviewMode && effectiveQuestionScope == QuizQuestionScope.ALL) {
-            prefManager.quizProgress = safeIndex
+        if (!isReviewMode) {
+            prefManager.quizCurrentQuestionId = question.dbId
+            if (effectiveQuestionScope == QuizQuestionScope.ALL) {
+                prefManager.quizProgress = safeIndex
+            }
         }
     }
 
@@ -255,7 +283,10 @@ fun QuizScreen(
 
     fun resetQuizSession() {
         currentIndex = 0
-        if (!isReviewMode) prefManager.quizProgress = 0
+        if (!isReviewMode) {
+            prefManager.quizProgress = 0
+            prefManager.quizCurrentQuestionId = 0
+        }
         sessionAnswers = emptyMap()
         selectedOptions = emptySet()
         hasSubmitted = false
