@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,8 +72,10 @@ import com.zhuanjie.learnhelper.data.QuizResult
 import com.zhuanjie.learnhelper.data.filterByQuizQuestionScope
 import com.zhuanjie.learnhelper.data.isJudgmentQuestion
 import com.zhuanjie.learnhelper.data.judgmentAnswer
+import com.zhuanjie.learnhelper.data.isSelectAllMultiChoice
 import com.zhuanjie.learnhelper.data.JudgmentAnswer
 import com.zhuanjie.learnhelper.data.db.AppDatabase
+import com.zhuanjie.learnhelper.data.db.FavoriteQuestionEntity
 import com.zhuanjie.learnhelper.data.SnowflakeId
 import com.zhuanjie.learnhelper.data.db.WrongAnswerEntity
 import com.zhuanjie.learnhelper.ui.theme.LearnHelperTheme
@@ -82,6 +85,9 @@ private fun quizQuestionScopeLabel(scope: QuizQuestionScope): String = when (sco
     QuizQuestionScope.JUDGMENT -> "全部判断题"
     QuizQuestionScope.JUDGMENT_CORRECT -> "答案为“正确”"
     QuizQuestionScope.JUDGMENT_WRONG -> "答案为“错误”"
+    QuizQuestionScope.MULTI_CHOICE -> "全部多选题"
+    QuizQuestionScope.MULTI_CHOICE_ALL -> "答案为“全选”"
+    QuizQuestionScope.MULTI_CHOICE_PARTIAL -> "答案为“非全选”"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +96,7 @@ fun QuizScreen(
     questions: List<Question>,
     prefManager: PreferenceManager,
     isReviewMode: Boolean = false,
+    reviewTitle: String = "错题复习",
     onOpenAiChat: (Question) -> Unit,
     onBack: (() -> Unit)? = null,
     onFinish: ((QuizResult) -> Unit)? = null,
@@ -103,7 +110,7 @@ fun QuizScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(if (isReviewMode) "错题复习" else "刷题") },
+                    title = { Text(if (isReviewMode) reviewTitle else "刷题") },
                     navigationIcon = {
                         if (isReviewMode && onBack != null) {
                             IconButton(onClick = onBack) {
@@ -119,7 +126,7 @@ fun QuizScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    if (isReviewMode) "错题本为空，继续加油!" else "暂无题目",
+                    if (isReviewMode) "当前列表为空，继续加油!" else "暂无题目",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -132,6 +139,7 @@ fun QuizScreen(
     val db = remember { AppDatabase.getInstance(context) }
     val wrongAnswerDao = remember { db.wrongAnswerDao() }
     val customExplanationDao = remember { db.customExplanationDao() }
+    val favoriteQuestionDao = remember { db.favoriteQuestionDao() }
 
     var questionScope by rememberSaveable(activeBankId, isReviewMode) {
         mutableStateOf(QuizQuestionScope.ALL)
@@ -180,10 +188,12 @@ fun QuizScreen(
     // Read from Room DB instead of SharedPreferences
     var customExplanation by remember { mutableStateOf<String?>(null) }
     var isInWrongBook by remember { mutableStateOf(false) }
+    var isFavorite by remember { mutableStateOf(false) }
 
     LaunchedEffect(question.dbId) {
         customExplanation = customExplanationDao.findByQuestionId(question.dbId)?.content
         isInWrongBook = wrongAnswerDao.exists(question.dbId)
+        isFavorite = favoriteQuestionDao.exists(question.dbId)
     }
 
     // Restore state when navigating to a previously answered question
@@ -251,6 +261,18 @@ fun QuizScreen(
         hasSubmitted = false
     }
 
+    fun toggleFavorite() {
+        isFavorite = if (isFavorite) {
+            favoriteQuestionDao.deleteByQuestionId(question.dbId)
+            false
+        } else {
+            favoriteQuestionDao.insert(
+                FavoriteQuestionEntity(id = SnowflakeId.next(), questionId = question.dbId)
+            )
+            true
+        }
+    }
+
     fun doSwitchToRandom() {
         isRandomMode = true
         prefManager.quizIsRandomMode = true
@@ -314,7 +336,7 @@ fun QuizScreen(
 
     // Resolve display name for active bank
     val activeBankName = when {
-        isReviewMode -> "错题复习"
+        isReviewMode -> reviewTitle
         activeBankId == BankManager.MIXED_ID -> "混合模式"
         else -> banks.find { it.id == activeBankId }?.name ?: "刷题"
     }
@@ -325,6 +347,11 @@ fun QuizScreen(
     }
     val wrongJudgmentCount = remember(questions) {
         questions.count { it.judgmentAnswer == JudgmentAnswer.WRONG }
+    }
+    val multiChoiceCount = remember(questions) { questions.count { it.isMultiChoice } }
+    val selectAllMultiChoiceCount = remember(questions) { questions.count { it.isSelectAllMultiChoice } }
+    val partialMultiChoiceCount = remember(questions) {
+        questions.count { it.isMultiChoice && !it.isSelectAllMultiChoice }
     }
     var showQuestionScopeMenu by remember { mutableStateOf(false) }
 
@@ -460,7 +487,7 @@ fun QuizScreen(
                 }
             }
 
-            if (!isReviewMode && judgmentQuestionCount > 0) {
+            if (!isReviewMode && (judgmentQuestionCount > 0 || multiChoiceCount > 0)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -485,7 +512,10 @@ fun QuizScreen(
                                 QuizQuestionScope.ALL to questions.size,
                                 QuizQuestionScope.JUDGMENT to judgmentQuestionCount,
                                 QuizQuestionScope.JUDGMENT_CORRECT to correctJudgmentCount,
-                                QuizQuestionScope.JUDGMENT_WRONG to wrongJudgmentCount
+                                QuizQuestionScope.JUDGMENT_WRONG to wrongJudgmentCount,
+                                QuizQuestionScope.MULTI_CHOICE to multiChoiceCount,
+                                QuizQuestionScope.MULTI_CHOICE_ALL to selectAllMultiChoiceCount,
+                                QuizQuestionScope.MULTI_CHOICE_PARTIAL to partialMultiChoiceCount
                             ).forEach { (scope, count) ->
                                 DropdownMenuItem(
                                     text = { Text("${quizQuestionScopeLabel(scope)} ($count)") },
@@ -510,6 +540,10 @@ fun QuizScreen(
                 Text("已加入错题本", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
 
+            if (isFavorite) {
+                Text("已收藏", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB300))
+            }
+
             LinearProgressIndicator(
                 progress = { (safeIndex + 1).toFloat() / activeQuestions.size },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
@@ -531,6 +565,13 @@ fun QuizScreen(
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .then(Modifier)
+                    )
+                }
+                IconButton(onClick = { toggleFavorite() }) {
+                    Icon(
+                        Icons.Default.Star,
+                        contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                        tint = if (isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

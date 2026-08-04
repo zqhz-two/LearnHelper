@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -79,7 +80,7 @@ fun SummaryScreen(
     qwenApi: QwenApi,
     isActive: Boolean = true,
     onOpenAiChat: (Question) -> Unit,
-    onStartReview: (List<Question>) -> Unit,
+    onStartReview: (List<Question>, String) -> Unit,
     onEditQuestion: ((Question) -> Unit)? = null,
     onDeleteQuestion: ((Question) -> Unit)? = null
 ) {
@@ -87,6 +88,7 @@ fun SummaryScreen(
     val db = remember { AppDatabase.getInstance(context) }
     val wrongAnswerDao = remember { db.wrongAnswerDao() }
     val customExplanationDao = remember { db.customExplanationDao() }
+    val favoriteQuestionDao = remember { db.favoriteQuestionDao() }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
@@ -104,6 +106,10 @@ fun SummaryScreen(
     val chatQuestions = remember(chatQuestionIds, allQuestions) {
         allQuestions.filter { it.dbId in chatQuestionIds }
     }
+    val favoriteQuestionIds = remember(refreshTrigger) { favoriteQuestionDao.getAllQuestionIds().toSet() }
+    val favoriteQuestions = remember(refreshTrigger, allQuestions) {
+        allQuestions.filter { it.dbId in favoriteQuestionIds }
+    }
     val summaries = remember(refreshTrigger) { summaryManager.getAllSummaries() }
 
     Scaffold(
@@ -114,19 +120,28 @@ fun SummaryScreen(
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 },
                         text = { Text("错题 (${wrongQuestions.size})") })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 },
-                        text = { Text("AI 问答 (${chatQuestions.size})") })
+                        text = { Text("收藏 (${favoriteQuestions.size})") })
                     Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 },
+                        text = { Text("AI 问答 (${chatQuestions.size})") })
+                    Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 },
                         text = { Text("刷题记录 (${summaries.size})") })
                 }
             }
         },
         floatingActionButton = {
-            if (selectedTab == 0 && wrongQuestions.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { onStartReview(wrongQuestions) },
-                    icon = { Icon(Icons.Default.Refresh, null) },
-                    text = { Text("复习错题") }
-                )
+            when {
+                selectedTab == 0 && wrongQuestions.isNotEmpty() ->
+                    ExtendedFloatingActionButton(
+                        onClick = { onStartReview(wrongQuestions, "错题复习") },
+                        icon = { Icon(Icons.Default.Refresh, null) },
+                        text = { Text("复习错题") }
+                    )
+                selectedTab == 1 && favoriteQuestions.isNotEmpty() ->
+                    ExtendedFloatingActionButton(
+                        onClick = { onStartReview(favoriteQuestions, "收藏复习") },
+                        icon = { Icon(Icons.Default.Star, null) },
+                        text = { Text("复习收藏") }
+                    )
             }
         }
     ) { padding ->
@@ -134,10 +149,13 @@ fun SummaryScreen(
             0 -> WrongQuestionsTab(wrongQuestions, customExplanationDao, onOpenAiChat, onEditQuestion, onDeleteQuestion,
                 onRemoveWrong = { wrongAnswerDao.deleteByQuestionId(it); refreshTrigger++ },
                 modifier = Modifier.padding(padding))
-            1 -> AiChatHistoryTab(chatQuestions, chatStorage, onOpenAiChat,
+            1 -> FavoriteQuestionsTab(favoriteQuestions, onOpenAiChat, onEditQuestion, onDeleteQuestion,
+                onRemoveFavorite = { favoriteQuestionDao.deleteByQuestionId(it); refreshTrigger++ },
+                modifier = Modifier.padding(padding))
+            2 -> AiChatHistoryTab(chatQuestions, chatStorage, onOpenAiChat,
                 onDeleteChat = { chatStorage.deleteMessages(it); refreshTrigger++ },
                 modifier = Modifier.padding(padding))
-            2 -> QuizSummariesTab(summaries, summaryManager, qwenApi, prefManager,
+            3 -> QuizSummariesTab(summaries, summaryManager, qwenApi, prefManager,
                 onDelete = { summaryManager.deleteSummary(it); refreshTrigger++ },
                 onUpdated = { refreshTrigger++ },
                 modifier = Modifier.padding(padding))
@@ -204,7 +222,59 @@ private fun WrongQuestionsTab(
     }
 }
 
-// ==================== Tab 1: AI Chat History ====================
+// ==================== Tab 1: Favorite Questions ====================
+
+@Composable
+private fun FavoriteQuestionsTab(
+    favoriteQuestions: List<Question>,
+    onOpenAiChat: (Question) -> Unit,
+    onEditQuestion: ((Question) -> Unit)?,
+    onDeleteQuestion: ((Question) -> Unit)?,
+    onRemoveFavorite: (Long) -> Unit,
+    modifier: Modifier
+) {
+    if (favoriteQuestions.isEmpty()) {
+        EmptyState("暂无收藏", "刷题时点击题目旁的星标即可收藏", modifier)
+    } else {
+        LazyColumn(modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(favoriteQuestions, key = { it.dbId }) { question ->
+                var expanded by rememberSaveable(question.dbId) { mutableStateOf(false) }
+                Card(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(question.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(question.question, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        if (expanded) {
+                            Spacer(Modifier.height(12.dp))
+                            question.options.entries.sortedBy { it.key }.forEach { (k, v) ->
+                                val isCorrect = k in question.correctAnswerSet
+                                Text("$k. $v", color = if (isCorrect) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text("正确答案: ${question.answer}", fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
+                            if (!question.explanationText.isNullOrBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text("解析: ${question.explanationText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                if (onEditQuestion != null) TextButton(onClick = { onEditQuestion(question) }) { Text("编辑") }
+                                if (onDeleteQuestion != null) TextButton(onClick = { onDeleteQuestion(question) }) { Text("删除") }
+                                TextButton(onClick = { onOpenAiChat(question) }) { Text("问 AI") }
+                                TextButton(onClick = { onRemoveFavorite(question.dbId) }) { Text("取消收藏", color = Color(0xFFFFB300)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== Tab 2: AI Chat History ====================
 
 @Composable
 private fun AiChatHistoryTab(
@@ -244,7 +314,7 @@ private fun AiChatHistoryTab(
     }
 }
 
-// ==================== Tab 2: Quiz Summaries ====================
+// ==================== Tab 3: Quiz Summaries ====================
 
 @Composable
 private fun QuizSummariesTab(
@@ -529,7 +599,7 @@ private fun SummaryScreenPreview() {
             summaryManager = SummaryManager(ctx),
             qwenApi = QwenApi(),
             onOpenAiChat = {},
-            onStartReview = {}
+            onStartReview = { _, _ -> }
         )
     }
 }

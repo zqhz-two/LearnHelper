@@ -122,6 +122,52 @@ class QuizQuestionScopeTest {
         assertEquals(listOf(2), questions.filterByQuizQuestionScope(QuizQuestionScope.JUDGMENT_WRONG).map { it.number })
     }
 
+    @Test
+    fun `recognizes select-all multi-choice questions`() {
+        val selectAll = question(1, linkedMapOf("A" to "甲", "B" to "乙", "C" to "丙"), "ABC", type = "multi")
+        val partial = question(2, linkedMapOf("A" to "甲", "B" to "乙", "C" to "丙"), "AB", type = "multi")
+        val single = question(3, linkedMapOf("A" to "甲", "B" to "乙"), "A")
+
+        assertTrue(selectAll.isMultiChoice)
+        assertTrue(selectAll.isSelectAllMultiChoice)
+        assertTrue(partial.isMultiChoice)
+        assertFalse(partial.isSelectAllMultiChoice)
+        assertFalse(single.isSelectAllMultiChoice)
+    }
+
+    @Test
+    fun `filters select-all and partial multi-choice questions independently`() {
+        val ordinary = question(1, linkedMapOf("A" to "保留", "B" to "删除"), "A")
+        val selectAllFirst = question(2, linkedMapOf("A" to "甲", "B" to "乙", "C" to "丙"), "ABC", type = "multi")
+        val partialFirst = question(3, linkedMapOf("A" to "甲", "B" to "乙", "C" to "丙"), "AC", type = "multi")
+        val selectAllSecond = question(4, linkedMapOf("A" to "甲", "B" to "乙", "C" to "丙"), "BAC", type = "multi")
+        val questions = listOf(ordinary, selectAllFirst, partialFirst, selectAllSecond)
+
+        assertEquals(
+            listOf(selectAllFirst, partialFirst, selectAllSecond),
+            questions.filterByQuizQuestionScope(QuizQuestionScope.MULTI_CHOICE)
+        )
+        assertEquals(
+            listOf(selectAllFirst, selectAllSecond),
+            questions.filterByQuizQuestionScope(QuizQuestionScope.MULTI_CHOICE_ALL)
+        )
+        assertEquals(
+            listOf(partialFirst),
+            questions.filterByQuizQuestionScope(QuizQuestionScope.MULTI_CHOICE_PARTIAL)
+        )
+    }
+
+    @Test
+    fun `keeps multi-choice scopes independent from judgment scopes`() {
+        val judgment = question(1, linkedMapOf("A" to "正确", "B" to "错误"), "A")
+        val multi = question(2, linkedMapOf("A" to "甲", "B" to "乙"), "AB", type = "multi")
+        val questions = listOf(judgment, multi)
+
+        assertEquals(listOf(judgment), questions.filterByQuizQuestionScope(QuizQuestionScope.JUDGMENT))
+        assertEquals(listOf(multi), questions.filterByQuizQuestionScope(QuizQuestionScope.MULTI_CHOICE_ALL))
+        assertTrue(questions.filterByQuizQuestionScope(QuizQuestionScope.MULTI_CHOICE_PARTIAL).isEmpty())
+    }
+
     private fun question(
         number: Int,
         options: Map<String, String>,

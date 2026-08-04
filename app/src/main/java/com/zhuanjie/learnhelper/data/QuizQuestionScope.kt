@@ -11,7 +11,10 @@ enum class QuizQuestionScope {
     ALL,
     JUDGMENT,
     JUDGMENT_CORRECT,
-    JUDGMENT_WRONG
+    JUDGMENT_WRONG,
+    MULTI_CHOICE,
+    MULTI_CHOICE_ALL,
+    MULTI_CHOICE_PARTIAL
 }
 
 private val correctJudgmentOptions = setOf("正确", "对", "√", "T", "TRUE", "是", "Y", "YES")
@@ -68,6 +71,12 @@ val Question.judgmentAnswer: JudgmentAnswer?
         }
     }
 
+/**
+ * 是否为“全选”多选题：正确答案覆盖了全部选项。
+ */
+val Question.isSelectAllMultiChoice: Boolean
+    get() = isMultiChoice && options.isNotEmpty() && correctAnswerSet == options.keys
+
 /** 按刷题范围筛选，并保持题库中的原始顺序。 */
 fun List<Question>.filterByQuizQuestionScope(scope: QuizQuestionScope): List<Question> {
     return when (scope) {
@@ -75,5 +84,8 @@ fun List<Question>.filterByQuizQuestionScope(scope: QuizQuestionScope): List<Que
         QuizQuestionScope.JUDGMENT -> filter { it.isJudgmentQuestion }
         QuizQuestionScope.JUDGMENT_CORRECT -> filter { it.judgmentAnswer == JudgmentAnswer.CORRECT }
         QuizQuestionScope.JUDGMENT_WRONG -> filter { it.judgmentAnswer == JudgmentAnswer.WRONG }
+        QuizQuestionScope.MULTI_CHOICE -> filter { it.isMultiChoice }
+        QuizQuestionScope.MULTI_CHOICE_ALL -> filter { it.isSelectAllMultiChoice }
+        QuizQuestionScope.MULTI_CHOICE_PARTIAL -> filter { it.isMultiChoice && !it.isSelectAllMultiChoice }
     }
 }
