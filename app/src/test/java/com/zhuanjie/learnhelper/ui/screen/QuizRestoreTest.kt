@@ -1,6 +1,7 @@
 package com.zhuanjie.learnhelper.ui.screen
 
 import com.zhuanjie.learnhelper.data.Question
+import com.zhuanjie.learnhelper.data.QuizQuestionScope
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -42,6 +43,20 @@ class QuizRestoreTest {
 
         assertEquals(2, restoreQuizIndex(questions, order, savedQuestionId = 0, savedProgress = 99))
         assertEquals(0, restoreQuizIndex(questions, order, savedQuestionId = 0, savedProgress = -5))
+    }
+
+    @Test
+    fun `restores saved question scope`() {
+        assertEquals(QuizQuestionScope.JUDGMENT, restoreQuizQuestionScope("JUDGMENT"))
+        assertEquals(QuizQuestionScope.JUDGMENT_CORRECT, restoreQuizQuestionScope("JUDGMENT_CORRECT"))
+        assertEquals(QuizQuestionScope.MULTI_CHOICE_ALL, restoreQuizQuestionScope("MULTI_CHOICE_ALL"))
+        assertEquals(QuizQuestionScope.MULTI_CHOICE_PARTIAL, restoreQuizQuestionScope("MULTI_CHOICE_PARTIAL"))
+    }
+
+    @Test
+    fun `falls back to all questions for unknown or empty scope`() {
+        assertEquals(QuizQuestionScope.ALL, restoreQuizQuestionScope(""))
+        assertEquals(QuizQuestionScope.ALL, restoreQuizQuestionScope("UNKNOWN_SCOPE"))
     }
 
     private fun questions(count: Int): List<Question> = (1..count).map { number ->

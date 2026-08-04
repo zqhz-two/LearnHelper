@@ -147,6 +147,11 @@ class PreferenceManager(context: Context) {
         get() = prefs.getLong("quiz_current_question_id", 0L)
         set(value) = prefs.edit().putLong("quiz_current_question_id", value).apply()
 
+    /** 刷题页当前的题目范围（全部题目/判断/多选筛选等），重启后恢复 */
+    var quizQuestionScopeName: String
+        get() = prefs.getString("quiz_question_scope", "") ?: ""
+        set(value) = prefs.edit().putString("quiz_question_scope", value).apply()
+
     var quizRandomSeed: Long
         get() = prefs.getLong("quiz_random_seed", System.nanoTime())
         set(value) = prefs.edit().putLong("quiz_random_seed", value).apply()

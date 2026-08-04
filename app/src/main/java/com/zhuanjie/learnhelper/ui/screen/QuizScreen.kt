@@ -110,6 +110,13 @@ internal fun restoreQuizIndex(
     return savedProgress.coerceIn(0, questions.size - 1)
 }
 
+/**
+ * 恢复刷题题目范围：旧版本没有保存过范围时回退到「全部题目」。
+ */
+internal fun restoreQuizQuestionScope(savedName: String): QuizQuestionScope {
+    return QuizQuestionScope.entries.firstOrNull { it.name == savedName } ?: QuizQuestionScope.ALL
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuizScreen(
@@ -162,7 +169,10 @@ fun QuizScreen(
     val favoriteQuestionDao = remember { db.favoriteQuestionDao() }
 
     var questionScope by rememberSaveable(activeBankId, isReviewMode) {
-        mutableStateOf(QuizQuestionScope.ALL)
+        mutableStateOf(
+            if (isReviewMode) QuizQuestionScope.ALL
+            else restoreQuizQuestionScope(prefManager.quizQuestionScopeName)
+        )
     }
     val requestedQuestions = remember(questions, questionScope) {
         questions.filterByQuizQuestionScope(questionScope)
@@ -236,9 +246,7 @@ fun QuizScreen(
     LaunchedEffect(safeIndex) {
         if (!isReviewMode) {
             prefManager.quizCurrentQuestionId = question.dbId
-            if (effectiveQuestionScope == QuizQuestionScope.ALL) {
-                prefManager.quizProgress = safeIndex
-            }
+            prefManager.quizProgress = safeIndex
         }
     }
 
@@ -321,11 +329,13 @@ fun QuizScreen(
 
     fun doSwitchQuestionScope(scope: QuizQuestionScope) {
         questionScope = scope
+        prefManager.quizQuestionScopeName = scope.name
         resetQuizSession()
     }
 
     fun doSwitchBank(bankId: String) {
         questionScope = QuizQuestionScope.ALL
+        prefManager.quizQuestionScopeName = QuizQuestionScope.ALL.name
         resetQuizSession()
         onSwitchBank?.invoke(bankId)
     }
@@ -359,6 +369,7 @@ fun QuizScreen(
     LaunchedEffect(effectiveQuestionScope, questionScope) {
         if (effectiveQuestionScope != questionScope) {
             questionScope = effectiveQuestionScope
+            prefManager.quizQuestionScopeName = effectiveQuestionScope.name
             resetQuizSession()
         }
     }
