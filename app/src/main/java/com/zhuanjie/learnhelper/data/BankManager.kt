@@ -20,9 +20,10 @@ data class QuestionBank(
 data class RelatedDataCount(
     val chatCount: Int,
     val wrongCount: Int,
-    val explanationCount: Int
+    val explanationCount: Int,
+    val favoriteCount: Int = 0
 ) {
-    val hasAny: Boolean get() = chatCount > 0 || wrongCount > 0 || explanationCount > 0
+    val hasAny: Boolean get() = chatCount > 0 || wrongCount > 0 || explanationCount > 0 || favoriteCount > 0
 }
 
 class BankManager(private val context: Context) {
@@ -32,6 +33,7 @@ class BankManager(private val context: Context) {
     private val bankDao = db.bankDao()
     private val chatMessageDao = db.chatMessageDao()
     private val wrongAnswerDao = db.wrongAnswerDao()
+    private val favoriteQuestionDao = db.favoriteQuestionDao()
     private val customExplanationDao = db.customExplanationDao()
     private val prefs = context.getSharedPreferences("bank_manager", Context.MODE_PRIVATE)
 
@@ -84,6 +86,7 @@ class BankManager(private val context: Context) {
         // Cascade delete related data
         chatMessageDao.deleteByQuestion(questionDbId)
         wrongAnswerDao.deleteByQuestionId(questionDbId)
+        favoriteQuestionDao.deleteByQuestionId(questionDbId)
         customExplanationDao.deleteByQuestionId(questionDbId)
         questionDao.deleteById(questionDbId)
     }
@@ -92,7 +95,8 @@ class BankManager(private val context: Context) {
         return RelatedDataCount(
             chatCount = chatMessageDao.countByQuestion(questionDbId),
             wrongCount = wrongAnswerDao.countByQuestionId(questionDbId),
-            explanationCount = customExplanationDao.countByQuestionId(questionDbId)
+            explanationCount = customExplanationDao.countByQuestionId(questionDbId),
+            favoriteCount = favoriteQuestionDao.countByQuestionId(questionDbId)
         )
     }
 
@@ -149,6 +153,7 @@ class BankManager(private val context: Context) {
         questions.forEach { q ->
             chatMessageDao.deleteByQuestion(q.id)
             wrongAnswerDao.deleteByQuestionId(q.id)
+            favoriteQuestionDao.deleteByQuestionId(q.id)
             customExplanationDao.deleteByQuestionId(q.id)
         }
         questionDao.deleteAllByBank(bankId)

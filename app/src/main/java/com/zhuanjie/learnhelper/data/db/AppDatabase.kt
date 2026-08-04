@@ -7,11 +7,14 @@ import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 // ==================== Question Entities ====================
 
@@ -45,6 +48,15 @@ data class WrongAnswerEntity(
     @PrimaryKey val id: Long, // snowflake ID
     val questionId: Long, // FK → questions.id
     val note: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+// ==================== Favorite Question Entity ====================
+
+@Entity(tableName = "favorite_questions", indices = [Index("questionId", unique = true)])
+data class FavoriteQuestionEntity(
+    @PrimaryKey val id: Long, // snowflake ID
+    val questionId: Long, // FK → questions.id
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -182,6 +194,27 @@ interface WrongAnswerDao {
 }
 
 @Dao
+interface FavoriteQuestionDao {
+    @Query("SELECT * FROM favorite_questions ORDER BY timestamp DESC")
+    fun getAll(): List<FavoriteQuestionEntity>
+
+    @Query("SELECT questionId FROM favorite_questions")
+    fun getAllQuestionIds(): List<Long>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favorite_questions WHERE questionId = :questionId)")
+    fun exists(questionId: Long): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insert(entity: FavoriteQuestionEntity)
+
+    @Query("DELETE FROM favorite_questions WHERE questionId = :questionId")
+    fun deleteByQuestionId(questionId: Long)
+
+    @Query("SELECT COUNT(*) FROM favorite_questions WHERE questionId = :questionId")
+    fun countByQuestionId(questionId: Long): Int
+}
+
+@Dao
 interface CustomExplanationDao {
     @Query("SELECT * FROM custom_explanations WHERE questionId = :questionId LIMIT 1")
     fun findByQuestionId(questionId: Long): CustomExplanationEntity?
@@ -248,22 +281,35 @@ interface QuizSummaryDao {
         QuestionEntity::class,
         QuestionBankEntity::class,
         WrongAnswerEntity::class,
+        FavoriteQuestionEntity::class,
         CustomExplanationEntity::class,
         ChatMessageEntity::class,
         QuizSummaryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun questionDao(): QuestionDao
     abstract fun bankDao(): QuestionBankDao
     abstract fun wrongAnswerDao(): WrongAnswerDao
+    abstract fun favoriteQuestionDao(): FavoriteQuestionDao
     abstract fun customExplanationDao(): CustomExplanationDao
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun quizSummaryDao(): QuizSummaryDao
 
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `favorite_questions` (`id` INTEGER NOT NULL, `questionId` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_questions_questionId` ON `favorite_questions` (`questionId`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -275,6 +321,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "learn_helper.db"
                 )
                     .allowMainThreadQueries()
+                    .addMigrations(MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
